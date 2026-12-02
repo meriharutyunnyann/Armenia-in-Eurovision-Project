@@ -1,0 +1,1027 @@
+---
+title: "Our Twelve Points goes to..."
+subtitle: "Armenia at the Eurovision Song Contest, 2006–2022: How much of its success comes from the song, and how much from friends"
+author: "Meri Harutyunyan and Zhanna Ashughyan — DS116 Data Visualization, AUA"
+date: "`r format(Sys.Date(), '%B %Y')`"
+output:
+  pdf_document:
+    latex_engine: xelatex
+fontsize: 14pt
+geometry: margin=2.2cm
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\}}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center", out.width = "92%",
+                      fig.width = 7.5, fig.height = 4.4, dpi = 300)
+options(scipen = 999) #to print 0.0001 instead of 1e-04
+```
+
+\newpage
+
+# The Main Story
+
+**Armenia has one of the strongest “friend networks” in Eurovision — Georgia, Russia, France, Bulgaria, Greece and others give it far more points than the rest of Europe does — and Azerbaijan has never given it a single point. But friends are not the reason Armenia does well. The friendship is mostly in the public vote (diaspora and neighbours), not the professional juries, and if we remove Armenia’s five best friends, Armenia drops on average less than two places — a typical amount for any Eurovision country. Its results rise and fall with the song.**
+
+The report is written with five chapters:
+
+| Chapter | Question | Answer in one line |
+|------|-------------------------|-------------------------------------------------------------|
+| A | How well does Armenia do? | Above average: it qualifies from 77% of semi-finals (10th of 40 countries). |
+| B | Who gives Armenia points? | Georgia, Russia, France, Turkey, Bulgaria — far more than "expected". |
+| C | Is the friendship mutual? | Mostly yes (Georgia, Russia, Greece). Azerbaijan–Armenia is a 0–3 relationship. |
+| D | Do friends decide results? | No. Armenia's friend bonus is large, but its effect on rank is ordinary. |
+
+
+# Introduction
+
+## Eurovision Rules and Why It Is an Interesting Case
+
+The Eurovision Song Contest is the world’s largest music competition (about 160 million viewers). Every participating country gives points to other countries (never to itself), so the contest produces a complete, public “who-likes-whom” matrix of Europe every year.
+
+People often say that Eurovision is "political" or that countries just vote for their neighbours and diaspora. Armenia is a perfect test case:
+
+* it has a large diaspora (France, Russia, Greece, Belgium, the Netherlands, …),
+* it has a close neighbour with similar musical taste (Georgia),
+* and it has a neighbour it is in conflict with (Azerbaijan).
+
+If "friendship voting" exists, we should see it clearly for Armenia. And because Armenia has been in the contest since 2006 and is usually successful, we can also ask whether its success is *because of* those friends.
+
+
+## Research question
+
+**Main research question.** *To what extent are Armenia's Eurovision results driven by consistent "friendly" voting (neighbors and diaspora) rather than by the song itself — and is Armenia different from other countries in this respect?*
+
+Questions for five chapters:
+
+1. **Performance.** How has Armenia performed since 2006, compared with its South Caucasus neighbors Georgia and Azerbaijan, and compared with all countries?
+2. **Friends.** Which countries give Armenia *more* points than the rest of Europe does in the same show, and which give *fewer*?
+3. **Reciprocity.** Does Armenia return the favor?
+4. **Do we win because of friends?** How strong is Armenia's friend network compared with other countries, and how would Armenia's placings change without its best friends?
+
+
+## What makes the analysis measurable
+
+We define every quantity precisely, so each claim can be checked with a number:
+
+* **Place** – rank by total points within one show (1 = winner).
+* **Qualification rate** – share of semi-finals after which a country reached the final.
+* **Excess points** ("friendship score") – points a voter gave a country *minus* the average points that all *other* voters gave that same country in the same show.
+* **Friend-network strength** – average friendship score of a country's five best friends.
+* **Friend effect on rank** – how many places a country loses when its five best friends' votes are removed from the show.
+
+
+# Data
+
+## Source and reproducibility
+
+The data comes from the **MIRoVision** dataset (Burgoyne, Spijkervet & Baker, ISMIR 2023), which is the maintained version of the *Eurovision Song Contest Dataset* (github.com/Spijkervet/eurovision_dataset). The original data is collected from the official Eurovision website and the fan site EurovisionWorld.
+
+* Repository: <https://github.com/Amsterdam-Music-Lab/mirovision>, folder `data/CSV/` (commit `d70e25d`, 9 November 2023).
+* Files used: `votes.csv`, `contestants.csv`, `countries.csv` — copied unchanged into the `data/` folder of this project.
+
+
+## Packages
+
+```{r}
+library(tidyverse)
+library(scales) # (percent_format)
+library(ggrepel) # text labels that do not overlap
+library(knitr) # for kable() tables
+library(colorspace) # HCL palettes and colour checks
+library(sf) # spatial (map) data
+library(rnaturalearth) # country borders
+library(rnaturalearthdata) # the actual border data used by rnaturalearth
+```
+
+
+## A consistent visual identity for the whole report
+
+Before plotting anything, we decide how every chart will look and which colors mean what. Then every figure uses the same rules.
+
+```{r theme-and-colours}
+#(Okabe-Ito colour-blind-safe palette)
+col_am     <- "#D55E00" # Armenia's hero color
+col_ge     <- "#0072B2" # Georgia's color
+col_az     <- "#000000" # Azerbaijan's color
+col_other  <- "grey75"  # every other country (pushed to the background)
+col_text   <- "grey25"
+
+# Diverging palette for usage where: purple = fewer points than expected,
+# white = as expected, green = more than expected
+div_pal <- "PRGn"
+
+# ggplot2 theme for every figure
+theme_report <- function(base_size = 10) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title = element_text(face = "bold", size = rel(1.15)),
+      plot.subtitle = element_text(colour = col_text),
+      plot.caption = element_text(colour = "grey50", size = rel(0.75)),
+      axis.title = element_text(colour = col_text),
+      legend.position = "top")}
+
+theme_set(theme_report())
+
+#And fixing source for usage
+src <- "Source: MIRoVision / Eurovision Song Contest dataset (EurovisionWorld)."
+```
+
+```{r, fig.height = 2.5, fig.width = 10, out.width = "70%"}
+pal <- c(Armenia = col_am, Georgia = col_ge,
+         Azerbaijan = col_az, Others = "#BFBFBF")
+swatchplot(pal)
+```
+
+
+
+# Data preparation
+
+
+## Reading the files
+ 
+
+```{r}
+votes_raw <- read_csv("data/votes.csv",
+                      col_types = cols(.default = col_double(),
+                                       round = col_character(),
+                                       from_country = col_character(),
+                                       to_country = col_character()))
+
+contestants_raw <- read_csv("data/contestants.csv",
+                            col_types = cols(.default = col_double(),
+                                             country = col_character(),
+                                             composers = col_character(),
+                                             lyricists = col_character(),
+                                             lyrics = col_character(),
+                                             song = col_character(),
+                                             performer = col_character(),
+                                             youtube_url =col_character()))
+
+countries <- read_csv("data/countries.csv",
+                      col_types = cols(.default = col_character()))
+
+dim(votes_raw); dim(contestants_raw); dim(countries)
+```
+```{r}
+head(contestants_raw)
+```
+
+In contestants.csv the first 1000 rows are contests from 1956–2010, when there were no jury/televote splits, so those columns are entirely empty there. (One of the reasons why we put the data types manually).
+
+
+## Understanding the missing values (NAs) before removing anything
+
+```{r}
+contestants_raw %>%
+  filter(between(year, 2006, 2022)) %>%
+  summarise(rows = n(),
+            across(c(semifinal_total_points, final_total_points,
+                     final_jury_points, final_televoting_points),
+                   ~ sum(is.na(.x))))  %>%
+  kable(caption = "Rows and number of missing values per column, entries 2006-2022.")
+```
+
+Before deleting NAs we must know why they exist. Almost
+all of them are structural, and not actual errors:
+
+* semifinal_total_points is NA when a country skipped the semi-final (host, 'Big 5').
+* final_total_points is NA when a country did not qualify. This NA is information: it means “failed in the semi-final”, so we will turn it into a variable (qualified) instead of dropping it.
+* final_jury_points / final_televoting_points are NA before 2016, because Eurovision only started publishing the two halves separately in 2016.
+* Also, 2020 was cancelled because of COVID-19, and the 2023 results are not yet in this version of the data (also rules changed after that year), so
+we study 2006–2022. 
+* Armenia withdrew in 2012 and 2021, so it has 14 contest years in this period. (The unit of analysis is the vote, not the year)
+
+
+## Building the analysis tables
+
+```{r}
+entries <- contestants_raw %>%
+  filter(between(year, 2006, 2022),
+         year != 2020) %>%
+  left_join(countries, by = 'country') %>%
+  group_by(year) %>%
+  mutate(final_place = if_else(is.na(final_total_points), NA_integer_, min_rank(desc(final_total_points)))) %>%
+  ungroup() %>%
+  mutate(in_semi = !is.na(semifinal_total_points),
+         qualified = !is.na(final_total_points))
+
+entries %>% filter(country == 'AM') %>%
+  select(year, performer, song, semifinal_place, final_total_points, final_place) %>%
+  kable(caption = "Armenia's entries in the study period (NA = did not reach that stage).")
+```
+
+Here we kept data from 2006-2022 without the cancelled 2020 contest. Computed the final place putting min ranks on it. Created binary variables to see weather the song was qualified or no. 
+
+
+
+
+```{r}
+unique(countries$country)
+```
+This is a formatting issue. We should have only 2 types.
+
+```{r}
+votes <- votes_raw %>%
+  filter(between(year, 2006, 2022)) %>%
+  mutate(show = paste(year, round),
+         stage = if_else(round == "final", "Final", "Semi-final"),
+         points = if_else(year >= 2016, total_points/2, total_points))
+```
+
+Here we changed formatting and computed standardized points. The issue was that:
+
+Eurovision changed its voting system in 2016. Before 2016, each country had one set of points (combining jury and televoting). From 2016 onward, jury and televoting awarded separate sets of points.
+
+Dividing by 2 helps put the newer voting totals on a more comparable scale with the older system.
+
+
+```{r}
+#How many vote records
+votes %>% count(year) %>% pull(n) %>% sum()
+range(votes$points)
+```
+
+
+
+## Checking the data
+
+
+Every voter gives the points 0 (does not give), 1, 2, 3, 4, 5, 6, 7, 8, 10 and 12 once per set, which adds up to **58 points**. If our cleaning is right, every voter in every show must give exactly 58 points on our 0–12 scale.
+
+
+```{r}
+check <- votes %>%
+  group_by(show, from_country) %>%
+  summarise(given = sum(points), .groups = 'drop')
+
+table(check$given)
+```
+This shows that data is complete (no missing vote rows), also our rescaling (dividing by 2) is correct. 
+
+
+
+##  The key measure: 'excess points' (friendship score)
+
+Raw points mix two things: **how good the song was** and **how much the voter likes the country**. 
+
+For example:when France gives Armenia 12 points, there are two possible reasons:
+
+1. The song was great, and everyone gave it points.
+2. France likes Armenia specifically: the diaspora, culture, history.
+
+A great song gets points from everyone. To isolate 'liking', we compare each vote with what everyone else gave the same song in the same show.
+
+$$\text{excess}_{v \to c,\,s} \;=\; \text{points}_{v \to c,\,s} \;-\; \frac{1}{n_{c,s}-1}\sum_{u \ne v}\text{points}_{u \to c,\,s}$$
+
+where $v$ is the voter, $c$ the receiving country, $s$ the show and $n_{c,s}$ the number of voters for $c$ in $s$.
+
+Example continued: In a specific show, France gives Armenia 12 points, and the other 20 voters give Armenia 3 points on average. France's excess is $12 - 3 = +9$: France liked Armenia's song 9 points more than the rest of Europe did. A voter that gives 0 while others give 3 on average has an excess of -3 (maybe an enemy).
+
+```{r}
+votes <- votes %>%
+  group_by(show, to_country) %>%
+  mutate(n_voters = n(),
+         expected = (sum(points) - points)/(n_voters-1),
+         excess = points - expected) %>%
+  ungroup() 
+
+summary(votes$excess)
+
+```
+
+
+```{r}
+pair_scores <- votes %>%
+  group_by(from_country, to_country) %>%
+  summarise(n_shows = n(),
+            mean_excess = mean(excess),
+            se = sd(excess)/sqrt(n_shows),
+            .groups = 'drop') %>%
+  mutate(ci_low = mean_excess -qt(0.975, n_shows-1) * se,
+         ci_high = mean_excess +qt(0.975, n_shows-1) * se) %>%
+  filter(n_shows >= 5) %>%  #need enough shows for a stable average
+  left_join(countries %>% select(country, from_name = country_name),
+            by = c("from_country" = "country")) %>%
+  left_join(countries %>% select(country, to_name = country_name),
+            by = c("to_country"="country"))
+
+nrow(pair_scores)
+```
+
+```{r, echo = FALSE}
+pair_scores %>% head() %>%
+  kable(
+    caption = "Country-to-country friendship scores and confidence intervals.",
+    digits = 2,
+    booktabs = TRUE
+  )
+```
+
+
+In short, we found: on average across all shows, how much more or less X country gives Y country than the rest of Europe does, and how sure we are of that average.
+
+First we had 2252 such pairs, but then we choose the rows with >=5 (because only 3 or 4 shows are too unreliable to report, the CI will be so wide that the average will be meaningless) 
+
+\newpage
+
+# Chapter A — How well does Armenia do? 
+
+Before understanding anything about Armenia's friends, we need to know *how many* points it gets. 
+
+
+## Armenia and its neighbours over time
+
+
+Let's prepare the data for a line chart (AM, GE, AZ final placings):
+```{r}
+caucasus <- c(AM = 'Armenia', GE = 'Georgia', AZ = 'Azerbaijan')
+
+#One year per country and contest year, including years a country did not take part
+
+place_ts <- entries %>% 
+  filter(country %in% names(caucasus)) %>%
+  select(year, country, final_place, qualified) %>%
+  #to make sure every year and country combination exists:
+  complete(year = setdiff(2006:2022, 2020), country = names(caucasus)) %>%
+  mutate(name = factor(caucasus[country], levels = caucasus),
+         status = case_when(qualified ~ 'In the final',
+                            !is.na(qualified) ~ 'Did not qualify',
+                            TRUE ~ 'Did not take part'))
+
+#for drawing eliminations as crosses on a separate row below all real places
+nq_y <- max(entries$final_place, na.rm = TRUE ) + 3
+```
+
+
+*The Problem*: geom_line() connects consecutive points. Armenia’s line would go straight from 2011 to 2013, suggesting Armenia competed in 2012 (but we saw it didn't). With an NA row for 2012, the line breaks there. The chart doesn’t draw data that doesn’t exist. That's why we take every combination to show the gaps. 
+
+```{r}
+ggplot(place_ts, aes(year, y=final_place, colour = name)) +
+  annotate('rect', xmin = 2019.5, xmax = 2020.5, ymin= -Inf, ymax = Inf, fill = "grey93") + 
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  geom_point(data = filter(place_ts, status == 'Did not qualify'),
+             aes(y = nq_y), shape = 4, size = 2.5, stroke = 1.1,
+             show.legend = FALSE) + 
+  annotate('text', x= c(2008, 2011, 2014, 2016.3), y= c(-1, -1, -1, 5), hjust = c(0.5, 0.5, 0.5, 0), size = 2.7, colour = c(col_am, col_az, col_am, col_am), label = c("Sirusho, 4th", "Azerbaijan wins", "Aram MP3, 4th", "Record: 249 points")) + 
+  scale_y_reverse(breaks = c(1, 5, 10, 15, 20, 25, nq_y), 
+                            labels = c("1st", "5th", "10th", "15th", "20th", "25th", "Did not\nqualify")) + 
+  scale_x_continuous(breaks = seq(2006, 2022, 2)) + 
+  scale_colour_manual(values = c(Armenia = col_am, Georgia = col_ge,
+                                            Azerbaijan = col_az)) + 
+  labs(title = "Armenia was a top-10 regular until 2010, then became less predictable", 
+       subtitle = "Place in the final, 2006-2022. x = eliminated in
+       the semi-final; grey = 2020, cancelled",
+       x = NULL, y = NULL, colour = NULL, caption = src) +
+  theme_report()
+  
+```
+
+Armenia finished in the top 10 in each of its first five contests (2006-2010), with best results of *4th* (2008, 2014), After 2010 its results swing between 4th and non-qualification. Azerbaijan was even stronger early (even won in 2011) and Georgia is usually lower. 
+
+- Lines use the connection principle, meaning points joined by a line are read as one country's history. 
+- We reversed the places, so it matches the reader's intuition. 
+- The key events are annotated, such as (Sirusho, Aram MP3, Iveta Mukuchyan, Azerbaijan's win). 
+- Non-qualification is shown, not hidden. Dropping those years would make Armenia look better than it is. 2020 is shaded, to explain why every line breaks there.
+ 
+ 
+
+## Is Armenia's record good compared with everyone?
+
+
+One country's line chart cannot say whether "77% qualification" is good. We need the comparison with all the countries. We need the comparison with all countries. 
+
+```{r}
+qual_rate <- entries %>%
+  filter(in_semi) %>%
+  group_by(country, country_name) %>%
+  summarise(semis = n(), 
+            rate = mean(qualified),  # the same as we do qualified/semis
+            qualified = sum(qualified),
+            .groups = 'drop') %>%
+  filter(semis >= 5) %>% 
+  mutate(highlight = case_when(country == 'AM' ~ 'Armenia',
+                               country == 'GE' ~ 'Georgia',
+                               country == 'AZ' ~ 'Azerbaijan',
+                               TRUE ~ 'Other'),
+         #ranking according to rate
+         country_name = fct_reorder(country_name, rate))
+
+am_rank <- qual_rate %>% arrange(desc(rate)) %>% mutate(r = min_rank(desc(rate))) %>% filter(country == 'AM')
+  
+```
+
+Here, we selected all countries that participated in semifinals at least five times, calculated their qualification rates, and highlighted Armenia's rate to compare its performance with other countries in our second plot.
+
+```{r, fig.width=9, fig.height=8} 
+ggplot(qual_rate, aes(x = rate, y = country_name, fill = highlight)) +
+  geom_col(width = 0.75) + 
+  geom_text(aes(label = paste(qualified, semis, sep = "/")), hjust = -0.15,
+                size = 2.5, colour = col_text) +
+  geom_vline(xintercept = mean(qual_rate$rate), linetype = 'dashed', colour = "grey40") + 
+  annotate("text", x = mean(qual_rate$rate), y=2, hjust = -0.05, size = 2.7, 
+           label = paste("average of all countries: ", percent(mean(qual_rate$rate), 1))) + 
+  scale_x_continuous(labels = percent_format(), limits = c(0,1.08)) +
+  scale_fill_manual(values = c(Armenia = col_am, 
+                               Georgia = col_ge, 
+                               Azerbaijan = col_az, 
+                               Other = col_other)) + 
+  labs(title = paste("Armenia qualifies more often than most:",
+                     percent(am_rank$rate, 1), ', rank ', am_rank$r, ' of ',
+                     nrow(qual_rate)), subtitle = paste("Share of semi-finals after which the country reached the final, 2006-2022"), x =
+                     'quality rate', y = NULL, caption = src) + 
+  theme_report()
+```
+
+
+Armenia reached the final after **10 of its 13** semi-finals (77%), rank **10 of 40** countries and well above the average of all countries (58%, dashed line). Azerbaijan is among the most reliable qualifiers (12/13), while Georgia is below average (7/14). Only Ukraine qualified every time.
+
+13 semi-finals is a small sample. A 95% interval for Armenia's rate is roughly 46%–95%, so we can say Armenia qualified more often than most countries, but not that it is statistically better than average. That is aa limitation. 
+
+We used 2 principles here:
+
+- Grey for all countries, colour only for Armenia, Georgia and Azerbaijan, where the similarity principle makes the three stand out.
+- The dashed average line for comparision with mean. 
+
+\newpage
+
+# Chapter B — Who gives Armenia points?
+
+
+## First attempt: raw points (and why it is misleading)
+
+```{r}
+received_raw <- votes %>%
+  filter(to_country == 'AM') %>%
+  group_by(from_country) %>% summarise(total = sum(points), shows = n(),
+                                       .groups = 'drop') %>%
+  left_join(countries, by= c('from_country' = 'country')) %>% 
+  select(from_country, total, shows, country_name)
+
+```
+
+
+
+```{r}
+ggplot(received_raw, aes(x = country_name, y = total, fill = country_name)) +
+  geom_col() +
+  theme_grey()
+```
+
+**Why we show a bad chart:** It almost shows what we want to see, but it is very unclear. First, 40+ rainbow colours encode the same information as the x-axis, creating redundant ink and an unnecessary rainbow palette. Second, the legend is useless because it repeats the information already shown on the axis (redundant legends). Third, alphabetical order hides the ranking. Fourth, labels overlap and are unreadable. 
+
+
+Let's fix it:
+
+```{r}
+received_raw %>%
+  slice_max(total, n = 15) %>%
+  mutate(country_name = fct_reorder(country_name, total)) %>%
+  ggplot(aes(x = total, y = country_name)) +
+  geom_col(fill = "grey55", width = 0.7) +
+  geom_text(aes(label = paste(total, " (", shows, " shows)")), 
+            hjust = -0.08, size = 2.7, colour = col_text) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
+  labs(title = "Raw points: Russia, France and Greece seem to be Armenia's biggest fans",
+       subtitle = "Sum of points given to Armenia (0-12 scale), 2006-2022, top 15 voters",
+       x = "Points", y = NULL, caption = src) +
+  theme_report()
+```
+
+Here, we sorted the bars based on the total points receives. One neutral color (the color carried no information). 
+
+**But the chart is still misleading**
+
+1. Countries had different numbers of chances to vote for Armenia (Greece 20 shows, Georgia 14, Turkey 9). A sum rewards countries that simply voted more often.
+2. In a year with a strong Armenian song (e.g. 2016), everybody gives points, so raw points mix song quality with friendship.
+
+Previously, we defined excess points. Here we will use it to separate the friendship factor to identify them.
+
+
+## The real friends: excess points with uncertainty
+
+```{r}
+to_am <- pair_scores %>%
+  filter(to_country == 'AM') %>%
+  mutate(signal = case_when(ci_low >0 ~ 'Clearly more than others',
+                            ci_high <0 ~ 'Clearly fewer than others',
+                            TRUE ~ 'Not clearly different'),
+         signal = factor(signal, levels = c("Clearly more than others", 
+                                            "Not clearly different",
+                                            "Clearly fewer than others")),
+         from_name = fct_reorder(from_name, mean_excess))
+
+sig_cols <- c("Clearly more than others"  = brewer_pal(palette = div_pal)(5)[5],
+              "Not clearly different"     = "grey65",
+              "Clearly fewer than others" = brewer_pal(palette = div_pal)(5)[1])
+```
+
+
+```{r}
+to_am <- pair_scores %>%
+  filter(to_country == "AM") %>%
+  mutate(signal = case_when(ci_low  > 0 ~ "Clearly more than others",
+                            ci_high < 0 ~ "Clearly fewer than others",
+                            TRUE        ~ "Not clearly different"),
+         signal = factor(signal, levels = c("Clearly more than others", 
+                                            "Not clearly different",
+                                            "Clearly fewer than others")),
+         from_name = fct_reorder(from_name, mean_excess))
+
+
+sig_cols <- c("Clearly more than others" = brewer_pal(palette = div_pal)(5)[5], "Not clearly different" = "grey65", "Clearly fewer than others" = brewer_pal(palette = div_pal)(5)[1])
+```
+
+- We filtered the voting data to include only countries that awarded points to Armenia and classified their voting behavior using the 95% confidence intervals. 
+- Then, we ordered the countries by their average excess points and assigned colors to distinguish positive (green), neutral (grey), and negative (purple) voting patterns.
+
+
+Now let's create the plot based on this:
+
+```{r, fig.width=9, fig.height=8}
+ggplot(to_am, aes(x= mean_excess, y= from_name, color = signal)) +
+  geom_vline(xintercept = 0, colour = "grey40") + geom_errorbarh(aes(xmin = ci_low, xmax = ci_high), height = 0.4, linewidth = 0.7) +
+  geom_point(size = 2.2) + 
+  annotate('text', x = 0.2, y = 1.2, hjust = 0, size = 4, color = 'grey30',
+           label = "0 = voted for for Armenia exactly like the rest of Europe") +
+  scale_colour_manual(values = sig_cols, name = NULL) +
+  scale_x_continuous(breaks = seq(-6, 9, 3)) +
+  labs(title = "Georgia, Russia and France give Armenia 5-6 points more than everyone else",
+       subtitle = paste("Average excess points to Armenia per show with 95% confidence interval, 2006-2022"),
+       x = "Excess points (0-12 scale)", y = NULL, caption = src) +
+  theme_report()
+```
+
+```{r}
+to_am %>% count(signal) %>%
+  kable(caption = "How many voters are clearly friendly OR unfriendly.")
+```
+
+Graph shows that once song quality is removed, the friends are Georgia (+6.5), Russia (+6.2), France (+4.9), Turkey (+4.7) and Bulgaria (+4.1). France, home of the largest Armenian diaspora in Western Europe, is now clearly visible. Greece, Cyprus, Belgium, the Netherlands, Israel and Belarus also lean towards Armenia. At the other end, Azerbaijan (−3.5), Ireland and several Western countries give Armenia clearly fewer points than the rest of Europe. The Turkey result is surprising given the two countries' politics. It is based on only 9 shows (as Turkey left the contest after 2012), and a likely explanation is the Armenian community in Turkey and Turkish televoters abroad. But let's treat this as an open question rather than a conclusion.
+
+
+- We used intervals instead of just bars (because we were visualizing uncertainty): The quantity is an estimate (an average), so we show its 95% confidence interval. Bars would hide the uncertainty and would need a zero baseline that has little meaning for negative values.
+- When the interval does not cross 0, the voter's behavior is statistically different from the rest of Europe at the 5% level. 
+- We sorted by value earlier, so the ranking reads from top to bottom.
+
+
+
+## Where are Armenia's friends? A map
+
+```{r}
+europe <- ne_countries(scale = "medium", returnclass = "sf") %>%
+  select(iso2 = iso_a2_eh, geometry) %>%
+  left_join(to_am %>% select(from_country, mean_excess), 
+            by = c('iso2' = 'from_country'))
+  
+
+armenia_shape <- filter(europe, iso2 == "AM")
+
+win_x <- c(2.5e6, 7.7e6)
+win_y <- c(1.2e6, 5.5e6)
+```
+
+
+Using the last 3 imported libraries, we loaded the geographical shapes of all countries and joined them with the voting data to add each country's average excess points given to Armenia. We then extracted Armenia's shape separately for highlighting and defined the map's viewing boundaries to focus on Europe and nearby regions.
+
+
+```{r,  fig.height = 6.2}
+ggplot(europe) + 
+  geom_sf(aes(fill = mean_excess), color = 'white', linewidth = 0.15) +
+  geom_sf(data = armenia_shape, fill = col_am, color = col_am) + 
+  annotate('text', x = 7.2e6, y = 2.33e6, label = "Armenia", 
+           colour = col_am, fontface = "bold", size = 3.2) +
+  scale_fill_fermenter(palette = div_pal, direction = 1, 
+                       breaks =  c(-6, -4, -2, 0, 2, 4, 6),
+                       limits = c(-8, 8), na.value = 'grey90', 
+                       name = 'Excess points to Armenia') +
+  coord_sf(crs = 3035, xlim = win_x, ylim = win_y, expand = FALSE) +
+  labs(title = "Armenia's friends: neighbours, diaspora and the former Soviet space",
+       subtitle = paste("Green = gives Armenia more points than the rest of Europe; purple = fewer"),
+       x = NULL, y = NULL,
+       caption = src) +
+theme(axis.text = element_blank(), panel.grid = element_line(colour = "grey95"), legend.key.width = unit(1.4, "cm"))
+```
+
+
+The green color stretches from France through Belgium and the Netherlands (diaspora), across Greece, Cyprus and Bulgaria, and towards Russia, Belarus and Georgia (historical and neighborhood ties). Azerbaijan, despite being next to our country, is the strongest purple. Distance alone does not explain the pattern — culture, history and migration also play important roles.
+
+
+**We decided:**
+
+- Choropleth with equal-length class intervals (−6, −4, …, 6). Classes make the map easier to read than a continuous gradient, because the eye cannot reliably distinguish 30 different shades. Also the classes are symmetric around 0, so the neutral middle of the diverging palette represents no difference.
+- Since Armenia cannot vote for itself, it has no score, so we put the previously decided color on it.
+- Missing data is grey, a color that is not part of the palette, so countries with no data are not confused with countries whose scores are zero.
+
+
+\newpage
+
+# Chapter C — Is the friendship mutual?
+
+## Given versus received
+
+```{r}
+mutual <- pair_scores %>%
+  filter(to_country == "AM") %>%
+  select(partner = from_country, partner_name = from_name, received = mean_excess) %>%
+  inner_join(pair_scores %>%
+               filter(from_country == "AM") %>%
+               select(partner = to_country, given = mean_excess),
+             by = "partner")
+
+mutual %>% slice_head(n = 10) %>%
+  kable( caption = "Sample of mutual voting scores: points received from 
+         and given to Armenia.", digits = 2, booktabs = TRUE)
+```
+
+```{r}
+
+az_am <- votes %>%
+  filter((from_country == "AZ" & to_country == "AM") |
+         (from_country == "AM" & to_country == "AZ")) %>%
+  group_by(from_country) %>%
+  summarise(shows = n(), total_points = sum(total_points), mean_excess = mean(excess), .groups = "drop")
+az_am
+```
+
+
+- For each partner country, we put two numbers side by side: how many excess points it gives Armenia (received) and how many excess points Armenia gives it (given). 
+- The inner_join() keeps only countries that appear in both directions, meaning they have voting data both for Armenia and from Armenia. This will allow us to compare mutual voting relationships using the available data.
+
+In the shows in which Azerbaijan could vote for Armenia, it gave Armenia a certain total number of points. Armenia also gave Azerbaijan points across the shows in which it could vote for Azerbaijan. The az_am table calculates the number of shows and total points in each direction, allowing us to compare the raw voting totals.
+
+
+```{r, fig.height = 6}
+ggplot(mutual, aes(x=given, y= received)) +
+  annotate('rect', xmin = 0, xmax = Inf, ymin = 0, ymax = Inf,
+           fill = brewer_pal(palette = div_pal)(5)[4], alpha = 0.25) +
+  annotate('rect', xmin = -Inf, xmax = 0, ymin = -Inf, ymax = 0,
+           fill = brewer_pal(palette = div_pal)(5)[2], alpha = 0.25) + 
+  geom_hline(yintercept = 0, colour= "grey40") +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dotted", colour = "grey40") +
+  geom_point(colour = "grey35", size = 2) +
+  geom_point(data = filter(mutual, partner %in% c("GE", "AZ")),
+             aes(colour = partner), size = 3) +
+  geom_text_repel(aes(label = partner_name),
+                  size = 2.7, colour = col_text, 
+                  seed = 42, min.segment.length = 0.2) +
+  annotate("text", x = 0.2, y = 7.9, label = "mutual friends", 
+           hjust = 0, vjust = 1, size = 3, fontface = "bold", 
+           colour = "grey30") +
+  annotate("text", x = -4.9, y = -0.2, label = "mutually cool", 
+           hjust = 0, vjust = 1, size = 3, fontface = "bold", 
+           colour = "grey30") +
+  scale_colour_manual(values = c(GE = col_ge, AZ = col_az), guide = "none") +
+  coord_equal(xlim = lim <- c(-4.5, 7.5), ylim = lim <- c(-4.5, 7.5)) +
+  labs(title = "Armenia's friendships are mostly mutual",
+       subtitle = "Average excess points per show, 2006-2022",
+       x = "Armenia gives to partner", y = "Partner gives to Armenia", 
+       caption = src)
+```
+
+Most partners lie near the dotted diagonal, meaning that friendship is usually returned. Georgia (top right) is Armenia's closest friend in both directions. Russia, Greece, Cyprus, Belarus and Bulgaria are also mutual friends. France, the Netherlands and Belgium give Armenia more than Armenia gives them, which is a typical diaspora pattern (there are many Armenians in France, but few French people in Armenia). Azerbaijan is alone in the bottom left, showing that the coolness is mutual too. Turkey's case is interesting too.
+
+We decided:
+
+- To use scatterplot to display two numeric variables (as this is a Multivariate numeric data).
+- To ensures that one unit on the x-axis has the same visual length as one unit on the y-axis we used coord_equal().
+- To create two shaded quadrants to group points into "mutual friends" and "mutually cool".
+- ggrepel library was used to reduce label overlap.
+
+
+
+## Armenia's neighborhood as a matrix
+
+The scatterplot shows Armenia's relationships only. A matrix (heatmap) shows the relationships among Armenia's friends too - do those friends vote for each other too?
+
+
+```{r}
+block <- c("AM", "GE", "RU", "BY", "UA", "GR", "CY", "BG", "FR", "NL", "AZ", "TR")
+
+block_names <- countries %>% filter(country %in% block) %>%
+  select(country, country_name) %>% deframe()
+
+heat <- pair_scores %>%
+  filter(from_country %in% block, to_country %in% block) %>%
+  mutate(from = factor(block_names[from_country], levels = block_names[block]),
+         to   = factor(block_names[to_country],   levels = block_names[block]))
+```
+
+
+- Here, we selected 12 countries for heatmap, including Armenia and its main voting partners, and created a named vector to replace their country codes with full country names.
+- Then filtered the voting data to keep only relationships between these 12 countries and converted the country names into ordered factors to ensure a consistent order in the heatmap.
+
+
+```{r, fig.height = 5.2, fig.width= 8}
+ggplot(heat, aes(x = to, y = fct_rev(from), fill = mean_excess)) + 
+  geom_tile(color = 'white', linewidth = 0.6) + 
+  geom_text(aes(label = sprintf("%.1f", mean_excess),
+                colour = abs(mean_excess) > 4), size = 3) +
+  scale_fill_fermenter(palette = div_pal, direction = 1, 
+                       breaks = seq(-6, 6, 2),
+                       limits = c(-10, 10), 
+                       name = "Excess points") +
+  scale_colour_manual(values = c(`TRUE` = "white", 
+                                 `FALSE` = "grey20"), 
+                                  guide = "none") +
+  scale_x_discrete(position = 'top') +
+  labs(title = paste("Armenia sits in a friendly ex-Soviet and Greek block;",
+                     "its coldest link is Azerbaijan"),
+       subtitle = "Rows give points, columns receive them",
+       x = "Receives", y = "Gives", caption = src) +
+ theme(axis.text.x.top = element_text(angle = 45, hjust = 0, vjust = 0),
+        panel.grid = element_blank(), legend.position = "right")
+```
+
+- A green block appears in the top-left corner, showing that Armenia, Georgia, Russia, Belarus, Ukraine, Greece and Cyprus exchange extra points with one another. - Greece and Cyprus form the strongest pair in the entire matrix. Azerbaijan and Turkey also form their own pair, shown in dark green in the bottom-right corner.
+- Azerbaijan gives extra points to other former Soviet countries, including Georgia, but not to Armenia (shown in purple). Armenia, in turn, gives fewer-than-average points to both Azerbaijan and Turkey, while Turkey, **which competed only until 2012**, gave Armenia more than the average. 
+- France and the Netherlands are friends of Armenia, but not of the other countries in the group. This suggests that their relationship with Armenia is more specific to the diaspora than to geographical proximity. But also look at France to Turkey. 
+
+
+We decided:
+
+- To use Heatmap, (correlation heatmaps). We ordered the rows and columns manually so that countries with similar voting relationships appear next to each other. This makes the groups easier to identify, whereas alphabetical ordering would scatter them.
+- Numbers inside the cells, the text changes to white on dark cells to maintain readability through sufficient contrast.
+
+
+\newpage
+
+
+# Chapter E — Do friends decide Armenia's results?
+
+So far we know Armenia *HAS* friends. Two questions remain: is its friend network unusually strong, and would its results be different without it?
+
+
+## How strong is Armenia's friend network compared with others?
+
+```{r}
+network <- pair_scores %>%
+  group_by(to_country, to_name) %>%
+  filter(n() >= 10) %>%
+  slice_max(mean_excess, n = 5, with_ties = FALSE) %>%
+  summarise(
+    strength = mean(mean_excess),
+    friends = paste(from_country, collapse = ", "),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    highlight = case_when(
+      to_country == "AM" ~ "Armenia",
+      to_country == "GE" ~ "Georgia",
+      to_country == "AZ" ~ "Azerbaijan",
+      TRUE ~ "Other"
+    ),
+    rank = min_rank(desc(strength)),
+    to_name = fct_reorder(to_name, strength)
+  )
+
+
+am_net <- filter(network, to_country == "AM")
+```
+
+```{r, echo = FALSE}
+network %>%
+  slice_head(n = 10) %>%
+  knitr::kable(
+    caption = "Sample of countries' strongest voting relationships.",
+    digits = 2
+  )
+```
+
+1. We grouped the voting data by recipient country, kept countries with at least 10 observations, selected their five strongest incoming voting relationships, and calculated their average excess points to measure voting strength.
+
+2. Then, we listed the five strongest voters (as friends), ranked the countries by strength for the plot. 
+
+
+```{r, fig.height = 7.6}
+ggplot(network, aes(x = strength, y = to_name, colour = highlight)) +
+  geom_segment(aes(x = 0, xend = strength, yend = to_name), linewidth = 0.8) +
+  geom_point(size = 2.4) +
+  geom_text(data = filter(network, highlight != "Other"),
+            aes(label = paste("#", rank, "  (", friends, ")")),
+            hjust = -0.12, size = 2.6, show.legend = FALSE) +
+  scale_colour_manual(values = c(Armenia = col_am, Georgia = col_ge,
+                                 Azerbaijan = col_az, Other = col_other),
+                      guide = "none") +
+  scale_x_continuous(limits = c(0, 9)) +
+  labs(title = paste("Armenia has one of the strongest friend networks: #", am_net$rank, " of ", nrow(network)),
+       subtitle = "Average excess points from a country's 5 biggest supporters, 2006-2022",
+       x = "Excess points (0-12 scale)", y = NULL, caption = src) +
+  theme(panel.grid.major.y = element_blank())
+```
+
+The strongest networks are found where countries share history, language or large migrant communities: the Balkans, the South Caucasus and the former Soviet Union. Western European countries (France, Switzerland, Germany and others) are at the bottom: they receive few extra points from anyone. Armenia’s network mixes three kinds of friends: a neighbor (Georgia), former Soviet partners (Russia, Bulgaria) and a large diaspora (France). So Armenia’s friendships are among the strongest in Europe, but they follow the same regional pattern as many other countries.
+
+
+We decided:
+
+- To use a lollipop chart (segment + dot)․ Because, with 45 bars, solid bars would create a heavy, dark block.
+- Only the three countries central to the story are highlighted․ The friends' country codes (GE, RU, FR, etc.) are printed so we can identify and check who the friends are.
+
+
+
+
+## A "what if" test: Armenia without its five best friends
+
+If friends decide Armenia's results, then removing their votes should change Armenia's places
+a lot. We test this: for every country in every show, we delete the votes of that country's
+five best friends, recount all points and see where it would have finished.
+
+
+```{r}
+friends5 <- pair_scores %>%
+  group_by(to_country) %>%
+  slice_max(mean_excess, n = 5, with_ties = FALSE) %>%
+  select(to_country, from_country)
+
+
+actual <- votes %>%
+  group_by(show, year, stage, to_country) %>%
+  #We remove the country grouping to allow countries to be
+  #ranked against one another
+  summarise(points = sum(points), .groups = "drop_last") %>%
+  mutate(place_actual = min_rank(desc(points))) %>%
+  ungroup()
+
+#Removing the five biggest friends
+without <- votes %>%
+  inner_join(actual %>% select(show, target = to_country),
+             by = "show", relationship = "many-to-many") %>% 
+  anti_join(friends5, by = c("target" = "to_country", 
+                             "from_country")) %>%
+  group_by(show, target, to_country) %>%
+  summarise(points = sum(points), .groups = "drop_last") %>%
+  mutate(place_without = min_rank(desc(points))) %>%
+  ungroup() %>%
+  filter(to_country == target) %>%
+  select(show, to_country, place_without)
+
+#Putting real place and place without friends side by side
+cf <- actual %>%
+  filter(to_country %in% friends5$to_country) %>%
+  inner_join(without, by = c("show", "to_country")) %>%
+  mutate(places_lost = place_without - place_actual)
+```
+
+Here, we identified each country's five strongest supporters. Then, we calculated the actual rankings of all countries in every Eurovision show. Next, we removed those supporters' votes from the entire show, recalculated the points and rankings, and compared the new rankings with the original ones.
+
+Why did we remove their votes for every country? If we removed points only from the country being analysed, its ranking would automatically get worse. By removing those countries' votes from the whole show, we can see what the results might have looked like if those countries had not voted at all.
+
+
+```{r fig.height = 5.4}
+cf_am <- cf %>% filter(to_country == "AM")
+
+ggplot(cf_am, aes(y = factor(year))) +
+  geom_vline(xintercept = 10.5, linetype = "dashed", colour = "grey50") +
+  geom_segment(aes(x = place_actual, xend = place_without, yend = factor(year)),
+               colour = "grey55", arrow = arrow(length = unit(0.12, "cm"))) +
+  geom_point(aes(x = place_actual), colour = col_am, size = 2.4) +
+  facet_wrap(~ stage) +
+  scale_y_discrete(limits = rev) +                 # 2006 at the top
+  scale_x_continuous(breaks = c(1, 5, 10, 15, 20, 25)) +
+  labs(title = "Without its friends Armenia drops a little, but rarely changes its fate",
+       subtitle = "Dot = real place; arrow = place without its 5 best friends' votes; dashed line = top 10",
+       x = "Place (1 = best)", y = NULL, caption = src)
+```
+
+
+```{r}
+am_cf <- cf_am %>%
+  summarise(shows = n(),
+            mean_lost = mean(places_lost),
+            max_lost  = max(places_lost),
+            qual_changed = sum(stage == "Semi-final" & place_actual <= 10 & place_without > 10))
+am_cf %>% kable(digits = 2, caption = "Armenia: effect of removing its five best friends.")
+```
+
+Across all 24 shows Armenia took part in, removing the votes of its five strongest supporters costs it on average 1.8 places, with a maximum loss of 5 places. The biggest impact was in the 2013 semi-final, when Armenia would have dropped from 7th to 12th place and failed to qualify for the final. In all other years, Armenia’s qualification status stayed the same. Even its best results, 4th place in 2008 and 2014, were barely affected.
+
+We decided:
+
+- To use arrows to connect each country's actual ranking to its ranking without its strongest supporters' votes. This makes the direction and size of the change easy to see.
+- We used two separate panels for semi-finals and finals because rankings have different meanings in each stage. Both panels share the same horizontal scale, making the results easy to compare.
+
+
+
+## Is Armenia's "friend effect" unusual?
+
+```{r}
+effect <- cf %>%
+  group_by(to_country) %>%
+  summarise(shows = n(), mean_lost = mean(places_lost), .groups = "drop") %>%
+  filter(shows >= 10)
+
+am_eff  <- effect %>% filter(to_country == "AM")
+med_eff <- median(effect$mean_lost)
+pct_below <- mean(effect$mean_lost < am_eff$mean_lost)
+
+ggplot(effect, aes(x = mean_lost)) +
+  geom_histogram(binwidth = 0.25, boundary = 0, fill = "grey75", colour = "white") + 
+  geom_vline(xintercept = med_eff, linetype = 'dashed', colour = "grey30") +
+  geom_vline(xintercept = am_eff$mean_lost, colour = col_am, linewidth = 1.1) +
+  annotate("text", x = am_eff$mean_lost, y = Inf, vjust = 1.4, hjust = -0.08,
+           label = paste0("Armenia: ", round(am_eff$mean_lost, 2)), colour = col_am,
+           fontface = "bold", size = 3) +
+  annotate("text", x = med_eff, y = Inf, vjust = 3.2, hjust = 1.08,
+           label = paste0("median: ", round(med_eff, 2)), colour = "grey30", size = 3) +
+  scale_y_continuous(breaks = seq(0, 12, 2), expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Armenia's friend effect is ordinary",
+       subtitle = "Average places lost per show without the 5 best friends, all countries",
+       x = "Places lost", y = "Number of countries", caption = src) +
+  theme(panel.grid.major.x = element_blank())
+```
+
+
+
+A typical country loses about 1.6 places without its five best friends. Armenia loses 1.79 places, more than 58% of the 45 countries, which puts it right in the middle. Armenia’s friends are among the most generous in Europe (see the friend-network chart), but the effect on its placing is average. How can both be true? Because friendship points are spread over all countries in a region, and because Armenia’s good years were good with everyone (for example 2014: no change at all).
+
+
+We decided:
+
+- To use histogram for the distribution of one numeric variable (Single numeric variable). Bin width 0.25 places gives about 10 bins for 45 countries, close to the √n ≈ 7 rule of thumb from the lecture; much wider bins hide the shape, much narrower bins leave many empty bars.
+- Reference lines for the median and for Armenia answer “compared to what?” at a glance. The median (not the mean) is used because it is not pulled by a few extreme countries.
+- Vertical gridlines are removed: the bars already sit on a clear axis (data-ink ratio).
+
+
+\newpage
+
+
+
+# Conclusions
+
+
+## Answers to the research questions
+
+| | Question | Answer (with the evidence) |
+|----|-------------------|----------------------------------------------------------------------|
+| RQ1 | How well does Armenia do? | Better than most countries: `r am_rank$qualified`/`r am_rank$semis` semi-finals qualified (rank `r am_rank$r` of `r nrow(qual_rate)`), two 4th places, top 10 in its first five contests. With only 13 semi-finals this is not a statistically certain difference (Chapter A). |
+| RQ2 | Who are Armenia's friends? | Georgia, Russia, France, Turkey (2006–2011) and Bulgaria give it 4–6.5 extra points per show; 13 voters are clearly friendly. Azerbaijan is the only large voter that is clearly cool towards Armenia under every method (Chapter B). |
+| RQ3 | Is it mutual? | Mostly yes (Georgia, Russia, Greece, Cyprus). Diaspora countries (France, the Netherlands, Belgium) give Armenia more than they receive from it. Azerbaijan has given Armenia 0 points in `r az_am$shows[az_am$from_country == "AZ"]` shows (Chapter C). |
+| RQ4 | Do friends decide results? | No. Armenia's friend network is #`r am_net$rank` of `r nrow(network)` in strength, but removing it costs only `r round(am_cf$mean_lost, 1)` places on average, a typical value, and changed qualification once (2013) (Chapter E). |
+
+
+
+## The main message, again
+
+**Friends give Armenia a head start, but they do not explain its ups and downs.** Armenia's neighbors and diaspora reliably give it extra points. But almost every country in Europe has friends like these, and when Armenia's friends are removed its results hardly change. The years when Armenia did well (2008, 2014, 2016) were years when *all of Europe* gave it points, not only its friends.
+
+
+## Discussion: what we find interesting
+
+* **Diaspora leaves a trace in the data.** France, Belgium and the Netherlands are not
+  neighbours of Armenia and are not friends of Georgia or Russia (Chapter C, heatmap), so their extra points are specific to Armenia. That suggests the large Armenian communities in these countries, although our data cannot show who actually voted.
+* **Armenia lost a major friend in 2022.** Russia, Armenia's second biggest supporter, was excluded from the contest in 2022. Armenia's 20th place that year is consistent with that loss, although "Snap" by Rosa Linn later became an international streaming hit, a reminder that contest points and song popularity are not the same thing.
+* **Is "friendship" politics or taste?** Our measure cannot tell. Neighbours often share
+  musical taste and language; diaspora viewers may simply enjoy music from home. "Excess
+  points" measure *preference*, not *motive*.
+* **Turkey is an interesting case.** Despite political tensions, Turkey gave Armenia more than average in the 9 shows (2006–2011) in which it could vote for Armenia. A possible explanation is the Armenian community in Turkey and Turkish viewers' taste for Armenian pop. With so few shows this is an open question, worth a separate study.
+
+
+## Limitations
+
+1. **Friends are defined from the same data** we test them on (in-sample). A stricter test would choose friends from 2006–2014 and test on 2015–2022.
+2. **Shows are not independent:** a semi-final and the final of the same year share the same song, so confidence intervals are somewhat too narrow.
+3. **The measure is relative.** In every show, excess points add up to zero, so when Armenia has many friends they raise the benchmark: the friendships are slightly *under*estimated and other countries look cooler than they are. A robustness check with a benchmark that excludes friends kept the same order of countries.
+4. **Small samples for Armenia:** 14 contest years and 13 semi-finals. Large effects (Georgia, Azerbaijan) are clear, but small differences, such as Armenia's qualification rate against the average, are not statistically certain.
+5. **Removing voters is a simplification:** we delete the five friends' votes entirely. We cannot know how those countries would have voted without their sympathy for Armenia, so the real effect could be somewhat smaller than our estimate.
+6. **Data ends in 2022.** The 2023 results are not in this version of the dataset, and from 2023 the voting rules changed (public-only semi-finals, a "Rest of the World" vote), so later years could not be compared on the same terms.
+
+
+\newpage
+
+# Appendix
+
+
+**Why not just delete rows with NAs (`na.omit()`)?** Almost all NAs are structural (skipped
+semi-final, eliminated, no jury/public split before 2016). `na.omit()` would delete every
+non-qualifier and every pre-2016 row and bias the analysis towards successful entries. We never
+delete NAs: each one is either explained or turned into a variable.
+
+**Why "excess points" instead of raw points?** Raw points mix song quality and liking, and reward countries that voted more often. Subtracting what all other voters gave the same song in the same show removes song quality ("compared to what?").
+
+**Doesn't a country with many friends bias the benchmark?** Yes, slightly: the friends raise the average, so friendships look a bit smaller and other countries a bit cooler than they are. We checked this with two benchmarks friends cannot inflate (the average of non-friends, and the median of all other voters). All scores moved up by about one point, but the order of countries stayed the same.
+
+**Why divide 2016+ points by 2?** Since 2016 each country gives two 0–12 sets, so totals doubled. Without rescaling, later years would look twice as "friendly" (a lie factor of 2).
+
+**Why 95% confidence intervals, and why the *t* distribution?** Averages from 5–20 shows are uncertain; the CI shows how uncertain. With small samples the *t* distribution is correct.
+
+**Why at least 5 shows?** Fewer observations give intervals too wide to interpret. The
+threshold is stated and applied identically to all countries.
+
+**Why `left_join()` in some places and `inner_join()` in others?** `left_join()` when we must keep every row of the main table (entries, map countries); `inner_join()` when a row is only useful if it exists in both tables (a partner needs a score in *both* directions in Chapter C).
+
+
+**Why grey for most countries?** To make the story (Armenia, Georgia, Azerbaijan) stand out: the similarity principle and the lecture's "China in red" example.
+
+
+
+
+
+
+
+
